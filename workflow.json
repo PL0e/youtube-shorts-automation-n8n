@@ -1,0 +1,734 @@
+{
+  "name": "Daily AI YouTube Short (idea queue -> Gemini script -> QA checks -> approval email -> video build)",
+  "nodes": [
+    {
+      "id": "s1",
+      "name": "Every day 1 PM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 13 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "s2",
+      "name": "Run now (test)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "s3",
+      "name": "Pick next idea",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        220,
+        100
+      ],
+      "parameters": {
+        "command": "={{ 'python C:\\\\channel\\\\shorts\\\\automation\\\\shorts_auto.py next' }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "s4",
+      "name": "Read idea",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        100
+      ],
+      "parameters": {
+        "jsCode": "let d;\ntry { d = JSON.parse(String($json.stdout || '').trim().split('\\n').pop()); }\ncatch (e) { d = { ok: false, retry: false, build: false,\n  message: 'The helper script failed: ' + String($json.stderr || ($json.error && $json.error.message) || $json.stdout || 'no output').slice(-800) }; }\nreturn [{ json: d }];"
+      }
+    },
+    {
+      "id": "s5",
+      "name": "Write a Short today?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "s5c",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "write",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "s6",
+      "name": "Gemini writes the Short",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ role: 'user', parts: [{ text: $json.prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.8 } }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 5,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "s7",
+      "name": "Get script",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Gemini's answer -> base64 for the checker (keeps quotes/newlines safe on the command line)\nconst parts = ($json.candidates && $json.candidates[0] && $json.candidates[0].content && $json.candidates[0].content.parts) || [];\nlet text = parts.map(p => p.text || '').join('');\nif (!text) text = JSON.stringify({ error: ($json.error && ($json.error.message || $json.error)) || 'empty answer' });\nreturn [{ json: { b64: Buffer.from(text, 'utf8').toString('base64') } }];"
+      }
+    },
+    {
+      "id": "s8",
+      "name": "Check the script",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1340,
+        0
+      ],
+      "parameters": {
+        "command": "={{ 'python C:\\\\channel\\\\shorts\\\\automation\\\\shorts_auto.py save ' + $json.b64 }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "s9",
+      "name": "Read check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        0
+      ],
+      "parameters": {
+        "jsCode": "let d;\ntry { d = JSON.parse(String($json.stdout || '').trim().split('\\n').pop()); }\ncatch (e) { d = { ok: false, retry: false, build: false,\n  message: 'The helper script failed: ' + String($json.stderr || ($json.error && $json.error.message) || $json.stdout || 'no output').slice(-800) }; }\nreturn [{ json: d }];"
+      }
+    },
+    {
+      "id": "s10",
+      "name": "Script OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1780,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "s10c",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "s11",
+      "name": "Rewrite?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "s11c",
+              "leftValue": "={{ $json.retry }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "s12",
+      "name": "Make picture sheet",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        2000,
+        -120
+      ],
+      "parameters": {
+        "command": "={{ 'python C:\\\\channel\\\\shorts\\\\automation\\\\shorts_auto.py plan ' + $json.id }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "s13",
+      "name": "Read plan + write email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        -120
+      ],
+      "parameters": {
+        "jsCode": "let d;\ntry { d = JSON.parse(String($json.stdout || '').trim().split('\\n').pop()); }\ncatch (e) { d = { ok: false, retry: false, build: false,\n  message: 'The helper script failed: ' + String($json.stderr || ($json.error && $json.error.message) || $json.stdout || 'no output').slice(-800) }; }\nconst esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst wrap = (kicker, title, body) => `<div style=\"background:#f3f4f6;padding:20px 0;font-family:Arial,Helvetica,sans-serif;color:#111\">\n<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:640px;margin:0 auto;background:#fff;border-radius:14px\">\n<tr><td style=\"background:#1f1f22;border-radius:14px 14px 0 0;padding:18px 24px;color:#fff\">\n<div style=\"font-size:12px;letter-spacing:1px;color:#facc15;font-weight:bold\">${kicker}</div>\n<div style=\"font-size:21px;font-weight:bold;margin-top:4px\">${esc(title)}</div></td></tr>\n<tr><td style=\"padding:20px 24px;font-size:15px;line-height:1.5\">${body}</td></tr></table></div>`;\nconst btn = (label, href, bg) => `<a href=\"${href}\" style=\"display:inline-block;background:${bg};color:#fff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px;margin:4px 8px 4px 0\">${label}</a>`;\n\nconst link = a => `http://localhost:5678/webhook/shorts?action=${a}&id=${d.id}&t=${d.token}`;\nif (!d.ok) {\n  return [{ json: { subject: 'Shorts: picture plan failed', html: wrap('SHORTS AUTOMATION', 'The picture plan failed',\n    `<p>The script was written, but making the picture sheet failed.</p><pre style=\"white-space:pre-wrap;font-size:12px\">${esc(d.message || d.log_tail)}</pre>\n     <p>${btn('Skip this idea', link('skip'), '#6b7280')}</p>`) } }];\n}\nconst secs = Math.round(d.words / 2.4);\nconst beats = d.beats.map((b, i) => `<li style=\"margin-bottom:6px\">${esc(b)}</li>`).join('');\nconst facts = (d.facts || []).map(f => `<li style=\"margin-bottom:6px\">${esc(f.claim)}<br><span style=\"color:#6b7280;font-size:13px\">Check with: ${esc(f.check_with || '?')}</span></li>`).join('')\n  || '<li>No facts listed.</li>';\nconst rel = d.related && d.related.url ? `${esc(d.related.title)} (${esc(d.related.url)})`\n  : `${esc((d.related && d.related.title) || d.links_to)} <i>(no link yet: add it to shorts/automation/videos.json)</i>`;\nconst html = wrap('SHORT READY FOR REVIEW', d.title, `\n<p style=\"margin:0 0 6px;color:#6b7280\">Yellow hook banner: <b style=\"color:#111\">${esc(d.hook_text)}</b> · ${d.words} words · about ${secs} seconds</p>\n<h3 style=\"font-size:16px;margin:18px 0 6px\">Script</h3><ol style=\"padding-left:20px;margin:0\">${beats}</ol>\n<p style=\"font-size:13px;color:#6b7280\">\"Subscribe and like for more!\" is added at the end automatically.</p>\n<h3 style=\"font-size:16px;margin:18px 0 6px\">⚠️ Check these facts before you approve</h3><ul style=\"padding-left:20px;margin:0\">${facts}</ul>\n<h3 style=\"font-size:16px;margin:18px 0 6px\">Pictures</h3>\n<p style=\"margin:0\">The picture sheet is attached. Look for wrong countries, cartoons, animals or anything off-topic${d.holds ? `, and ${d.holds} beat(s) where nothing was found` : ''}.</p>\n<p style=\"margin:8px 0 0\">Links to the long video: ${rel}</p>\n<div style=\"margin:22px 0 6px\">${btn('✅ Approve & build', link('approve'), '#16a34a')}${btn('Skip this idea', link('skip'), '#6b7280')}</div>\n<p style=\"font-size:12px;color:#9ca3af\">Buttons work on this PC while n8n is running. Want changes? Edit shorts/shorts-auto.json (or ask Claude), then press Approve.</p>`);\nreturn [{ json: { subject: `Review today's Short: ${d.title}`, html },\n          binary: { sheet: { data: d.sheet_b64, mimeType: 'image/jpeg', fileName: `${d.id}-pictures.jpg` } } }];"
+      }
+    },
+    {
+      "id": "s14",
+      "name": "Email: review today's Short",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2440,
+        -120
+      ],
+      "parameters": {
+        "fromEmail": "you@example.com",
+        "toEmail": "you@example.com",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "attachments": "sheet"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "s15",
+      "name": "Write note email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst wrap = (kicker, title, body) => `<div style=\"background:#f3f4f6;padding:20px 0;font-family:Arial,Helvetica,sans-serif;color:#111\">\n<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:640px;margin:0 auto;background:#fff;border-radius:14px\">\n<tr><td style=\"background:#1f1f22;border-radius:14px 14px 0 0;padding:18px 24px;color:#fff\">\n<div style=\"font-size:12px;letter-spacing:1px;color:#facc15;font-weight:bold\">${kicker}</div>\n<div style=\"font-size:21px;font-weight:bold;margin-top:4px\">${esc(title)}</div></td></tr>\n<tr><td style=\"padding:20px 24px;font-size:15px;line-height:1.5\">${body}</td></tr></table></div>`;\nconst btn = (label, href, bg) => `<a href=\"${href}\" style=\"display:inline-block;background:${bg};color:#fff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px;margin:4px 8px 4px 0\">${label}</a>`;\nconst d = $json;\nconst why = d.action === 'remind' ? 'A Short is waiting for you' : d.action === 'empty' ? 'The Shorts queue is empty' : 'Today\\'s Short needs you';\nconst errs = (d.errors || []).map(e => `<li>${esc(e)}</li>`).join('');\nreturn [{ json: { subject: `Shorts: ${why}`, html: wrap('SHORTS AUTOMATION', why,\n  `<p>${esc(d.message || 'Something went wrong.')}</p>${errs ? `<ul>${errs}</ul>` : ''}`) } }];"
+      }
+    },
+    {
+      "id": "s16",
+      "name": "Email: needs you",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2440,
+        300
+      ],
+      "parameters": {
+        "fromEmail": "you@example.com",
+        "toEmail": "you@example.com",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "w1",
+      "name": "Email buttons (approve / skip / posted)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        600
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "shorts",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "16264e08-5686-4cbf-8130-1f2c0dc2668d"
+    },
+    {
+      "id": "w2",
+      "name": "Do the action",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        240,
+        600
+      ],
+      "parameters": {
+        "command": "={{ 'python C:\\\\channel\\\\shorts\\\\automation\\\\shorts_auto.py act ' + String($json.query.action || '').replace(/[^a-z]/g, '') + ' ' + String($json.query.id || '').replace(/[^a-z0-9-]/g, '') + ' ' + String($json.query.t || '').replace(/[^a-f0-9]/g, '') }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "w3",
+      "name": "Read action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        600
+      ],
+      "parameters": {
+        "jsCode": "let d;\ntry { d = JSON.parse(String($json.stdout || '').trim().split('\\n').pop()); }\ncatch (e) { d = { ok: false, retry: false, build: false,\n  message: 'The helper script failed: ' + String($json.stderr || ($json.error && $json.error.message) || $json.stdout || 'no output').slice(-800) }; }\nconst esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst wrap = (kicker, title, body) => `<div style=\"background:#f3f4f6;padding:20px 0;font-family:Arial,Helvetica,sans-serif;color:#111\">\n<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:640px;margin:0 auto;background:#fff;border-radius:14px\">\n<tr><td style=\"background:#1f1f22;border-radius:14px 14px 0 0;padding:18px 24px;color:#fff\">\n<div style=\"font-size:12px;letter-spacing:1px;color:#facc15;font-weight:bold\">${kicker}</div>\n<div style=\"font-size:21px;font-weight:bold;margin-top:4px\">${esc(title)}</div></td></tr>\n<tr><td style=\"padding:20px 24px;font-size:15px;line-height:1.5\">${body}</td></tr></table></div>`;\nconst btn = (label, href, bg) => `<a href=\"${href}\" style=\"display:inline-block;background:${bg};color:#fff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px;margin:4px 8px 4px 0\">${label}</a>`;\n\nconst page = `<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">\n<body style=\"margin:0\">${wrap('SHORTS AUTOMATION', d.ok ? 'Done' : 'Not done', `<p>${esc(d.message)}</p><p style=\"color:#6b7280\">You can close this tab.</p>`)}</body>`;\nreturn [{ json: { ...d, page } }];"
+      }
+    },
+    {
+      "id": "w4",
+      "name": "Answer in the browser",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        600
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.page }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "w5",
+      "name": "Build it?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        900,
+        600
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "w5c",
+              "leftValue": "={{ $json.build }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "w6",
+      "name": "Build the Short",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        600
+      ],
+      "parameters": {
+        "command": "={{ 'python C:\\\\channel\\\\shorts\\\\automation\\\\shorts_auto.py build ' + $json.id }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "w7",
+      "name": "Read build + write email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        600
+      ],
+      "parameters": {
+        "jsCode": "let d;\ntry { d = JSON.parse(String($json.stdout || '').trim().split('\\n').pop()); }\ncatch (e) { d = { ok: false, retry: false, build: false,\n  message: 'The helper script failed: ' + String($json.stderr || ($json.error && $json.error.message) || $json.stdout || 'no output').slice(-800) }; }\nconst esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst wrap = (kicker, title, body) => `<div style=\"background:#f3f4f6;padding:20px 0;font-family:Arial,Helvetica,sans-serif;color:#111\">\n<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:640px;margin:0 auto;background:#fff;border-radius:14px\">\n<tr><td style=\"background:#1f1f22;border-radius:14px 14px 0 0;padding:18px 24px;color:#fff\">\n<div style=\"font-size:12px;letter-spacing:1px;color:#facc15;font-weight:bold\">${kicker}</div>\n<div style=\"font-size:21px;font-weight:bold;margin-top:4px\">${esc(title)}</div></td></tr>\n<tr><td style=\"padding:20px 24px;font-size:15px;line-height:1.5\">${body}</td></tr></table></div>`;\nconst btn = (label, href, bg) => `<a href=\"${href}\" style=\"display:inline-block;background:${bg};color:#fff;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:10px;margin:4px 8px 4px 0\">${label}</a>`;\n\nif (!d.ok) return [{ json: { subject: 'Shorts: the build failed', html: wrap('SHORTS AUTOMATION', 'The build failed',\n  `<pre style=\"white-space:pre-wrap;font-size:12px\">${esc(d.message)}</pre><p>Fix it, then press Approve in the review email again.</p>`) } }];\nconst posted = `http://localhost:5678/webhook/shorts?action=posted&id=${d.id}&t=${d.token}`;\nconst rel = d.related && d.related.url\n  ? `<b>${esc(d.related.title)}</b><br>${esc(d.related.url)}`\n  : `<b>${esc((d.related && d.related.title) || d.links_to)}</b><br><span style=\"color:#b45309\">Not public yet / no link saved, so the description links your latest long video instead. Add the link to shorts/automation/videos.json once it's live.</span>`;\nconst html = wrap('READY TO UPLOAD', d.title, `\n<p style=\"margin:0 0 12px\">${d.seconds.toFixed(0)} seconds · built in ${Math.round(d.build_seconds / 60)} min</p>\n<ol style=\"padding-left:20px;line-height:1.6\">\n<li>Upload this file in YouTube Studio:<br><code style=\"font-size:13px\">${esc(d.upload)}</code> (${esc(d.upload_mb)} MB)</li>\n<li>Best time: <b>9 PM Manila</b> (8 AM US Eastern).</li>\n<li>Paste the title and description below (also saved as description-${esc(d.id)}.txt). Altered or synthetic content: <b>Yes</b> (AI voice).</li>\n<li>Set <b>Related video</b> to:<br>${rel}</li>\n<li>Pin a comment that asks the question from the last line.</li></ol>\n<h3 style=\"font-size:16px;margin:18px 0 6px\">Title & description</h3>\n<pre style=\"white-space:pre-wrap;font-size:13px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:12px\">${esc(d.description)}</pre>\n<div style=\"margin:18px 0 4px\">${btn('I uploaded it', posted, '#2563eb')}</div>\n<p style=\"font-size:12px;color:#9ca3af\">Marks it as posted in shorts/queue.json. Works on this PC while n8n is running.</p>`);\nreturn [{ json: { subject: `Ready to upload: ${d.title}`, html } }];"
+      }
+    },
+    {
+      "id": "w8",
+      "name": "Email: ready to upload",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1560,
+        600
+      ],
+      "parameters": {
+        "fromEmail": "you@example.com",
+        "toEmail": "you@example.com",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "n1",
+      "name": "How it works",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -420
+      ],
+      "parameters": {
+        "width": 900,
+        "height": 360,
+        "content": "## Daily YouTube Short (Retire Well Abroad)\n**1 PM every day:** pick the next idea in `shorts/queue.json` → Gemini writes the script → the checker enforces the channel rules (25-45 s, US dollars, twist, question, facts list) and asks Gemini to rewrite up to 3 times → picture sheet → **review email** with Approve / Skip buttons.\n\n**Approve** → builds the Short with `make_short.py` (Heart voice, captions, hook, outro) → **ready-to-upload email**. You upload in YouTube Studio and press *I uploaded it*.\n\nAll logic lives in `C:\\channel\\shorts\\automation\\shorts_auto.py` (rules: `prompt.md`). Needs n8n started with NODES_EXCLUDE=[] (Execute Command) — see `C:\\n8n\\run-n8n.cmd`. The workflow must be **published/active** for the 1 PM schedule and the email buttons."
+      }
+    }
+  ],
+  "connections": {
+    "Every day 1 PM": {
+      "main": [
+        [
+          {
+            "node": "Pick next idea",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now (test)": {
+      "main": [
+        [
+          {
+            "node": "Pick next idea",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick next idea": {
+      "main": [
+        [
+          {
+            "node": "Read idea",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read idea": {
+      "main": [
+        [
+          {
+            "node": "Write a Short today?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write a Short today?": {
+      "main": [
+        [
+          {
+            "node": "Gemini writes the Short",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Write note email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini writes the Short": {
+      "main": [
+        [
+          {
+            "node": "Get script",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get script": {
+      "main": [
+        [
+          {
+            "node": "Check the script",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check the script": {
+      "main": [
+        [
+          {
+            "node": "Read check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read check": {
+      "main": [
+        [
+          {
+            "node": "Script OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Script OK?": {
+      "main": [
+        [
+          {
+            "node": "Make picture sheet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rewrite?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rewrite?": {
+      "main": [
+        [
+          {
+            "node": "Gemini writes the Short",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Write note email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Make picture sheet": {
+      "main": [
+        [
+          {
+            "node": "Read plan + write email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read plan + write email": {
+      "main": [
+        [
+          {
+            "node": "Email: review today's Short",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write note email": {
+      "main": [
+        [
+          {
+            "node": "Email: needs you",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email buttons (approve / skip / posted)": {
+      "main": [
+        [
+          {
+            "node": "Do the action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Do the action": {
+      "main": [
+        [
+          {
+            "node": "Read action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read action": {
+      "main": [
+        [
+          {
+            "node": "Answer in the browser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer in the browser": {
+      "main": [
+        [
+          {
+            "node": "Build it?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build it?": {
+      "main": [
+        [
+          {
+            "node": "Build the Short",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Build the Short": {
+      "main": [
+        [
+          {
+            "node": "Read build + write email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read build + write email": {
+      "main": [
+        [
+          {
+            "node": "Email: ready to upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
